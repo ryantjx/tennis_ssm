@@ -44,13 +44,11 @@ TRAIN_END = "2025-12-31"
 TEST_START = "2024-12-31"
 TEST_END = "2025-12-31"
 EVAL_START = "2025-12-31"
-EVAL_END = "2026-12-31"
 TRAIN_DISPLAY_START = "2022-01-01"
 TRAIN_DISPLAY_END = "2025-12-31"
 TEST_DISPLAY_START = "2025-01-01"
 TEST_DISPLAY_END = "2025-12-31"
 EVAL_DISPLAY_START = "2026-01-01"
-EVAL_DISPLAY_END = "2026-12-31"
 
 OUTPUT_DIR = Path("outputs")
 STATE_FILE = OUTPUT_DIR / "tennis_factorial_state.json"
@@ -106,12 +104,18 @@ GRAND_SLAM_NAME_ALIASES: dict[str, str] = {
 }
 
 
+def evaluation_end_for(run_date: dt.date) -> str:
+    """Inclusive evaluation cutoff for the UTC year of this run."""
+    return dt.date(run_date.year, 12, 31).isoformat()
+
+
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     LATEST_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     FRONTEND_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    run_date = dt.datetime.now(dt.timezone.utc).date().isoformat()
-    daily_output_dir = DAILY_OUTPUT_DIR / run_date
+    run_date = dt.datetime.now(dt.timezone.utc).date()
+    eval_end = evaluation_end_for(run_date)
+    daily_output_dir = DAILY_OUTPUT_DIR / run_date.isoformat()
     daily_output_dir.mkdir(parents=True, exist_ok=True)
 
     print("=" * 70)
@@ -119,18 +123,18 @@ def main() -> None:
     print("=" * 70)
     historical_data = load_wta(
         start_date=TRAIN_START,
-        end_date=EVAL_END,
+        end_date=eval_end,
         origin_date=ORIGIN_DATE,
     )
     historical_data, result_update_status = load_latest_completed_wta_results(historical_data)
     test_indices = match_indices_between(historical_data, TEST_START, TEST_END)
-    eval_indices = match_indices_between(historical_data, EVAL_START, EVAL_END)
+    eval_indices = match_indices_between(historical_data, EVAL_START, eval_end)
     test_data = slice_tennis_data(historical_data, test_indices)
     eval_data = slice_tennis_data(historical_data, eval_indices)
     print(f"  Historical matches: {historical_data.num_matches}")
     print(f"  Newly appended WTA API results: {result_update_status['appended']}")
     print(f"  2025 validation matches: {test_data.num_matches}")
-    print(f"  2026 completed matches: {eval_data.num_matches}")
+    print(f"  Completed matches since {EVAL_DISPLAY_START}: {eval_data.num_matches}")
     print()
 
     print("=" * 70)
@@ -246,6 +250,7 @@ def main() -> None:
         skill_history=skill_history_json,
         model_state_as_of=current_time,
         result_update_status=result_update_status,
+        eval_end=eval_end,
     )
     validate_predictions_payload(output_json)
     for warning in output_json["data_freshness"]["warnings"]:
@@ -1332,6 +1337,8 @@ def build_predictions_payload(
     model_state_as_of: float | None = None,
     result_update_status: dict[str, Any] | None = None,
     skill_history: dict[str, Any] | None = None,
+    *,
+    eval_end: str,
 ) -> dict[str, Any]:
     metrics = {
         "test": test_metrics,
@@ -1364,9 +1371,9 @@ def build_predictions_payload(
             "test_display_start": TEST_DISPLAY_START,
             "test_display_end": TEST_DISPLAY_END,
             "prediction_start": EVAL_START,
-            "prediction_end": EVAL_END,
+            "prediction_end": eval_end,
             "prediction_display_start": EVAL_DISPLAY_START,
-            "prediction_display_end": EVAL_DISPLAY_END,
+            "prediction_display_end": eval_end,
             **evaluated_match_window(test_window_matches, "test_match"),
             **evaluated_match_window(matches, "eval_match"),
             **evaluated_match_window(future_matches, "upcoming_match"),

@@ -16,9 +16,12 @@ from main import (
     build_top_players_json,
     compute_data_freshness,
     evaluate_predictions,
+    evaluation_end_for,
     extract_polymarket_moneylines,
     generate_fixture_predictions,
     grand_slam_key,
+    match_indices_between,
+    EVAL_START,
     prune_daily_snapshots,
     validate_predictions_payload,
 )
@@ -28,6 +31,25 @@ from src.model.gaussianfactorial_tennis import GaussianFactorialTennis
 
 
 class PredictionExportTest(unittest.TestCase):
+    def test_evaluation_rolls_forward_without_dropping_prior_matches(self):
+        dates = [dt.date.fromisoformat(date) for date in (
+            "2025-12-31", "2026-01-01", "2026-12-31", "2027-01-01", "2028-01-01",
+        )]
+        data = SimpleNamespace(polars_data=pl.DataFrame({
+            "Date": dates,
+            "match_index": range(len(dates)),
+        }))
+        december_end = evaluation_end_for(dt.date(2026, 12, 31))
+        january_end = evaluation_end_for(dt.date(2027, 1, 1))
+        self.assertEqual(december_end, "2026-12-31")
+        self.assertEqual(january_end, "2027-12-31")
+        self.assertEqual(match_indices_between(data, EVAL_START, december_end), [1, 2])
+        self.assertEqual(match_indices_between(data, EVAL_START, january_end), [1, 2, 3])
+        self.assertEqual(
+            match_indices_between(data, EVAL_START, evaluation_end_for(dt.date(2028, 1, 1))),
+            [1, 2, 3, 4],
+        )
+
     def test_fixture_predictions_export_real_wta_fixture_fields(self):
         model = GaussianFactorialTennis(
             init_mean=0.0,
@@ -282,6 +304,7 @@ class PredictionExportTest(unittest.TestCase):
             ],
             future_matches=[],
             fixture_status={"source": "wta_api"},
+            eval_end=evaluation_end_for(dt.date(2027, 1, 1)),
         )
 
         validate_predictions_payload(payload)
@@ -302,7 +325,8 @@ class PredictionExportTest(unittest.TestCase):
         self.assertEqual(payload["data_windows"]["test_match_start"], "2025-01-01")
         self.assertEqual(payload["data_windows"]["test_match_end"], "2025-12-31")
         self.assertEqual(payload["data_windows"]["prediction_display_start"], "2026-01-01")
-        self.assertEqual(payload["data_windows"]["prediction_display_end"], "2026-12-31")
+        self.assertEqual(payload["data_windows"]["prediction_end"], "2027-12-31")
+        self.assertEqual(payload["data_windows"]["prediction_display_end"], "2027-12-31")
         self.assertEqual(payload["data_windows"]["eval_match_start"], "2026-06-27")
         self.assertEqual(payload["data_windows"]["eval_match_end"], "2026-06-27")
         self.assertNotIn("upcoming_match_start", payload["data_windows"])
